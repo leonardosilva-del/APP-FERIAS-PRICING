@@ -702,6 +702,35 @@
         .toast.success { background-color: var(--status-success); }
         .toast.error { background-color: var(--status-danger); }
         .toast.info { background-color: #3b82f6; }
+        .btn-danger-outline {
+            background: transparent;
+            color: #ef4444;
+            border: 1px solid #fecaca;
+            padding: 0 1rem;
+            height: 44px;
+            border-radius: var(--radius-md);
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+        .btn-danger-outline:hover {
+            background: #fef2f2;
+            border-color: #ef4444;
+        }
+        html.dark-theme .btn-danger-outline {
+            color: #f87171;
+            border-color: rgba(239, 68, 68, 0.35);
+        }
+        html.dark-theme .btn-danger-outline:hover {
+            background: rgba(239, 68, 68, 0.15);
+            border-color: #ef4444;
+        }
+
         @keyframes slideIn { from { opacity: 0; transform: translateX(100%); } to { opacity: 1; transform: translateX(0); } }
 
     </style>
@@ -872,8 +901,16 @@
                     <option value="10">Novembro</option>
                     <option value="11">Dezembro</option>
                 </select>
+            <div class="filter-group">
+                <span class="filter-icon">🗓️</span>
+                <select id="filtro-ano" onchange="aplicarFiltros()">
+                    <option value="todos">Todos os anos</option>
+                </select>
                 <span class="select-arrow no-print">▼</span>
             </div>
+            <button type="button" id="btn-limpar-escala" class="btn-danger-outline no-print" onclick="limparEscalaFiltrada()" style="display: none;" title="Excluir todos os plantões visíveis no filtro atual">
+                🗑️ Limpar Escala
+            </button>
         </div>
 
         <div class="escalas-grid" id="lista-escalas">
@@ -882,7 +919,7 @@
 
     <script type="module">
         import { db, auth } from "./firebase-config.js";
-        import { ref, push, onValue, remove, get } from "https://www.gstatic.com/firebasejs/10.9.0/firebase-database.js";
+        import { ref, push, onValue, remove, get, update } from "https://www.gstatic.com/firebasejs/10.9.0/firebase-database.js";
         import { signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.9.0/firebase-auth.js";
 
         document.addEventListener('DOMContentLoaded', () => {
@@ -933,10 +970,12 @@
                     document.getElementById('btn-import-header').style.display = 'flex';
                     document.getElementById('btn-template-header').style.display = 'flex';
                     document.getElementById('area-gestao').style.display = 'block';
+                    document.getElementById('btn-limpar-escala').style.display = 'inline-flex';
                 } else {
                     document.getElementById('btn-import-header').style.display = 'none';
                     document.getElementById('btn-template-header').style.display = 'none';
                     document.getElementById('area-gestao').style.display = 'none';
+                    document.getElementById('btn-limpar-escala').style.display = 'none';
                 }
 
                 renderizarEscalas(dadosSalvosGlobais);
@@ -1162,12 +1201,124 @@
             return null;
         }
 
+        function atualizarOpcoesAno(dados) {
+            const selectAno = document.getElementById('filtro-ano');
+            if (!selectAno) return;
+
+            const valorAtual = selectAno.value;
+            const anosSet = new Set([new Date().getFullYear()]);
+
+            if (dados) {
+                Object.values(dados).forEach(escala => {
+                    const dtI = parseFormatData(escala.dataInicio || escala.data);
+                    const dtF = parseFormatData(escala.dataFim || escala.dataInicio || escala.data);
+                    if (dtI && !isNaN(dtI.getFullYear())) anosSet.add(dtI.getFullYear());
+                    if (dtF && !isNaN(dtF.getFullYear())) anosSet.add(dtF.getFullYear());
+                });
+            }
+
+            const anosOrdenados = Array.from(anosSet).sort((a, b) => b - a);
+            selectAno.innerHTML = '<option value="todos">Todos os anos</option>' +
+                anosOrdenados.map(ano => `<option value="${ano}">${ano}</option>`).join('');
+
+            if (valorAtual === 'todos' || anosSet.has(parseInt(valorAtual, 10))) {
+                selectAno.value = valorAtual;
+            } else {
+                selectAno.value = 'todos';
+            }
+        }
+
+        function obterEscalasFiltradas(dados) {
+            if (!dados) return [];
+
+            const termoBusca = document.getElementById('filtro-nome').value.toLowerCase();
+            const mesSelecionado = document.getElementById('filtro-mes').value;
+            const anoSelecionado = document.getElementById('filtro-ano').value;
+
+            return Object.entries(dados)
+                .map(([id, info]) => ({ id, ...info }))
+                .filter(escala => {
+                    const nomeMatch = escala.nome && escala.nome.toLowerCase().includes(termoBusca);
+                    const foneMatch = escala.telefone && escala.telefone.toLowerCase().includes(termoBusca);
+
+                    const dtI = parseFormatData(escala.dataInicio || escala.data);
+                    const dtF = parseFormatData(escala.dataFim || escala.dataInicio || escala.data);
+
+                    let mesMatch = true;
+                    if (mesSelecionado !== 'todos') {
+                        if (dtI && dtF) {
+                            mesMatch = dtI.getMonth().toString() === mesSelecionado || dtF.getMonth().toString() === mesSelecionado;
+                        } else if (dtI) {
+                            mesMatch = dtI.getMonth().toString() === mesSelecionado;
+                        } else {
+                            mesMatch = false;
+                        }
+                    }
+
+                    let anoMatch = true;
+                    if (anoSelecionado !== 'todos') {
+                        if (dtI && dtF) {
+                            anoMatch = dtI.getFullYear().toString() === anoSelecionado || dtF.getFullYear().toString() === anoSelecionado;
+                        } else if (dtI) {
+                            anoMatch = dtI.getFullYear().toString() === anoSelecionado;
+                        } else {
+                            anoMatch = false;
+                        }
+                    }
+
+                    return (nomeMatch || foneMatch) && mesMatch && anoMatch;
+                });
+        }
+
+        window.limparEscalaFiltrada = function () {
+            if (perfilUsuario !== "Gestor") {
+                showToast("Apenas o gestor pode excluir escalas.", "error");
+                return;
+            }
+
+            const escalasParaExcluir = obterEscalasFiltradas(dadosSalvosGlobais);
+            if (escalasParaExcluir.length === 0) {
+                showToast("Nenhum plantão encontrado no filtro atual para limpar.", "error");
+                return;
+            }
+
+            const mesEl = document.getElementById('filtro-mes');
+            const anoEl = document.getElementById('filtro-ano');
+            const nomeBusca = document.getElementById('filtro-nome').value.trim();
+
+            const detalhesFiltro = [];
+            if (mesEl.value !== 'todos') detalhesFiltro.push(`Mês: ${mesEl.options[mesEl.selectedIndex].text}`);
+            if (anoEl.value !== 'todos') detalhesFiltro.push(`Ano: ${anoEl.value}`);
+            if (nomeBusca) detalhesFiltro.push(`Busca: "${nomeBusca}"`);
+
+            const resumoFiltro = detalhesFiltro.length > 0
+                ? `\n\nFiltros ativos: ${detalhesFiltro.join(' | ')}`
+                : '\n\n⚠️ Nenhum filtro selecionado — ISSO APAGARÁ TODA A ESCALA!';
+
+            if (!confirm(`Tem certeza que deseja excluir ${escalasParaExcluir.length} plantão(ões)?${resumoFiltro}`)) {
+                return;
+            }
+
+            const updates = {};
+            escalasParaExcluir.forEach(escala => {
+                updates[`escalas_plantao/${escala.id}`] = null;
+            });
+
+            update(ref(db), updates).then(() => {
+                showToast(`${escalasParaExcluir.length} plantão(ões) removido(s) com sucesso!`);
+            }).catch((err) => {
+                console.error("Erro ao limpar escala:", err);
+                showToast("Erro ao limpar escala: " + err.message, 'error');
+            });
+        };
+
         window.aplicarFiltros = function () {
             renderizarEscalas(dadosSalvosGlobais);
         };
 
         onValue(escalasRef, (snapshot) => {
             dadosSalvosGlobais = snapshot.val();
+            atualizarOpcoesAno(dadosSalvosGlobais);
             renderizarEscalas(dadosSalvosGlobais);
         }, (error) => {
             console.error("Erro ao ler Firebase:", error);
@@ -1188,36 +1339,14 @@
                 return;
             }
 
-            let arrayEscalas = Object.entries(dados).map(([id, info]) => ({ id, ...info }));
-
-            const termoBusca = document.getElementById('filtro-nome').value.toLowerCase();
-            const mesSelecionado = document.getElementById('filtro-mes').value;
-
-            arrayEscalas = arrayEscalas.filter(escala => {
-                const nomeMatch = escala.nome && escala.nome.toLowerCase().includes(termoBusca);
-                const foneMatch = escala.telefone && escala.telefone.toLowerCase().includes(termoBusca);
-
-                let mesMatch = true;
-                if (mesSelecionado !== 'todos') {
-                    const dtI = parseFormatData(escala.dataInicio || escala.data);
-                    const dtF = parseFormatData(escala.dataFim || escala.dataInicio || escala.data);
-                    if (dtI && dtF) {
-                        mesMatch = dtI.getMonth().toString() === mesSelecionado || dtF.getMonth().toString() === mesSelecionado;
-                    } else if (dtI) {
-                        mesMatch = dtI.getMonth().toString() === mesSelecionado;
-                    } else {
-                        mesMatch = false;
-                    }
-                }
-                return (nomeMatch || foneMatch) && mesMatch;
-            });
+            let arrayEscalas = obterEscalasFiltradas(dados);
 
             if (arrayEscalas.length === 0) {
                 listaEscalas.innerHTML = `
                 <div class="empty-state">
                     <svg width="48" height="48" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="margin: 0 auto 1rem; opacity: 0.5;"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                     <h2>Nenhum resultado encontrado</h2>
-                    <p style="margin-top: 0.5rem;">Tente ajustar sua busca ou mudar o mês selecionado.</p>
+                    <p style="margin-top: 0.5rem;">Tente ajustar sua busca ou mudar o mês/ano selecionado.</p>
                 </div>`;
                 return;
             }
